@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  packages: read
 
 jobs:
   build:
@@ -33,7 +34,7 @@ jobs:
         run: |
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
           sdkmanager --update > /dev/null 2>&1 || true
-          sdkmanager --install "platforms;android-37" "build-tools;37.0.0" || \
+          sdkmanager --install "platforms;android-36.1" || \
             echo "::warning::sdkmanager could not install SDK components; AGP will download them during the build"
 
       - name: Cache Gradle
@@ -78,6 +79,9 @@ jobs:
         id: build
         working-directory: app
         shell: bash
+        env:
+          GH_USERNAME: ${{ github.repository_owner }}
+          GH_ACCESS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           chmod +x ./gradlew
           ./gradlew :app:assembleRelease \

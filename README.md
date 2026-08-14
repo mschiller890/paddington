@@ -1,118 +1,83 @@
 # Paddington
 
-An [LSPosed](https://github.com/LSPosed/LSPosed) module that increases the
-status bar side padding on Samsung Galaxy devices running One UI 8.5 /
-Android 16 (tested on the Galaxy A56, SM-A566B).
+A status bar that isn't pressed up against the edge of your screen.
 
-By default the padding is rather tight, so icons like the notification icons,
-Wi-Fi and battery sit close to the screen edges. Paddington adds configurable
-extra horizontal padding (default **+16 dp**) on each side so the status bar
-looks less cramped.
+Samsung packs the status bar icons so close to the sides that they sit there hugging the bezel like they're about to slide off. Paddington is an [LSPosed](https://github.com/LSPosed/LSPosed) module that adds extra horizontal padding on both sides so the icons stop living on the very edge.
 
-The app has a proper settings screen built with **Jetpack Compose + Material 3
-with dynamic color (Material You)**, so it picks up the system color scheme on
-Android 12+.
+That's the whole product. One slider, one big toggle, nothing else. No account, no analytics, no "unlock the dark theme" nonsense. It hooks the status bar, adds the padding, and gets out of the way.
 
-## Features
+> **You need root and LSPosed for this.** There is no non-root way to add padding to the system status bar. If that's not your setup, you can leave now, no hard feelings.
 
-- Configurable extra status bar padding, from **0 dp (off)** to **64 dp**,
-  default **16 dp**.
-- A Material 3 settings UI with dynamic color (Material You) on Android 12+.
-- "Apply & restart System UI" saves the value and restarts System UI via root
-  (`su`) with an `am force-stop` fallback.
-- A **live preview**: the app captures the real status bar, hides it while the
-  settings screen is open, and renders the adjusted status bar in its place at
-  the top of the screen, updating as you drag the slider.
-- Scoped to `com.android.systemui` only; nothing else is touched.
+## what it does
 
-<img width="4320" height="430" alt="output" src="https://github.com/user-attachments/assets/a1cacfbf-b3d5-4450-8356-fd63c7cd9aa2" />
+- **Configurable side padding** — 0–64 dp, default 16. Stock One UI sits around 12–15, and even +16 reads as noticeably calmer.
+- **A native-looking settings screen** — built from Samsung's own One UI components (the SESL libraries), so it looks like it belongs on the phone instead of like a stock Android mockup that fell in from another universe.
+- **A live preview that's actually live** — it captures the real status bar, hides it, and draws an adjusted version at the top of the screen that follows the slider in real time. It reads your display cutout, works out the stock insets, and shows **stock / now / after** in real dp so you know exactly what you're about to do before you commit.
+- **A master switch** — off means the module adds nothing and the status bar goes back to stock. On means padding. That's the entire toggle.
+- **Haptics on the slider** — the only way you can feel a 2 dp difference is with your thumb.
+- **"Apply & restart System UI"** — saves the value and restarts System UI through root so the change is live immediately. There's a "save only" button for the times you'd rather restart later.
 
-## How it works
+It's scoped to `com.android.systemui` only. It doesn't poke at anything else.
 
-On One UI 8.5 the horizontal padding of the status bar icon containers is
-computed by the "indicator garden" system inside SystemUI. The algorithm
-instance is chosen by the display cutout type:
+![status bar with added side padding](https://github.com/user-attachments/assets/a1cacfbf-b3d5-4450-8356-fd63c7cd9aa2)
 
-- `IndicatorGardenAlgorithmCenterCutout` (hole-punch / center punch-hole)
-- `IndicatorGardenAlgorithmNoCutout`
-- `IndicatorGardenAlgorithmSidelingCenterCutout`
+## how it works
 
-Each of these overrides `calculateLeftPadding()` / `calculateRightPadding()`,
-and `IndicatorGardenPresenter` calls them through virtual dispatch. Paddington
-hooks the concrete classes directly and adds the extra padding to the returned
-value.
+On One UI 8.x, the horizontal padding of the status bar icon containers is computed by the **indicator garden** inside SystemUI. There are three implementations, picked by your display cutout type:
 
-The configured value is stored in the module's `SharedPreferences` and exposed
-to System UI (a different UID) through a `ContentProvider`.
+| Class | Cutout |
+| --- | --- |
+| `IndicatorGardenAlgorithmCenterCutout` | punch-hole |
+| `IndicatorGardenAlgorithmNoCutout` | no hole |
+| `IndicatorGardenAlgorithmSidelingCenterCutout` | side hole (yes, that's the actual name) |
 
-> Hooking the base class `IndicatorGardenAlgorithm` does **not** work: virtual
-> dispatch always reaches the subclass overrides, so base-class hooks never
-> fire. This was the key discovery while debugging — see
-> [docs/DEBUGGING.md](docs/DEBUGGING.md).
+Each of them overrides `calculateLeftPadding()` / `calculateRightPadding()`, and Paddington hooks those concrete classes and adds your configured dp to whatever they return.
 
-## Requirements
+The padding value lives in the module's `SharedPreferences`. System UI runs as a completely different UID though, so it can't read those — the setting is exposed through a `ContentProvider` instead.
 
-- A device running **LSPosed** (tested with LSPosed + Zygisk on KernelSU).
-- Root access.
-- A Galaxy device with One UI 8.5 (Android 16). It may work on other Samsung
-  builds, but the indicator garden classes are version-specific.
+## the part that was actually annoying
 
-## Install
+**Hooking the base class `IndicatorGardenAlgorithm` would have been the clean move. It doesn't work.** Virtual dispatch always resolves to the subclass override, so the base hook never fires, full stop. The fix is hooking all three concrete classes directly, which cost real hours. The whole story is in [docs/DEBUGGING.md](docs/DEBUGGING.md) if you ever need to find your own hook target.
 
-1. Download the latest `app-release.apk` from
-   [Releases](../../releases).
-2. Open **LSPosed Manager** → Modules → enable **Paddington**.
-3. Make sure `System UI` is ticked in the module's scope.
-4. Restart the System UI process (or reboot the device).
-5. Open the **Paddington** app, set the padding you want, and press
-   **Apply & restart System UI**.
+The other annoying bit was the **live preview**. The status bar you're trying to preview is not a nice static image — it has a cutout, the icons sit at different distances depending on the device, and the density is different on every phone. Reconstructing "what it would look like if you did this" well enough to be useful ended up being more code than the actual padding hook. Worth it though — watching the number change and the preview follow along is the entire point of the app.
 
-To remove, disable the module in LSPosed Manager and restart System UI.
+## running it
 
-## Build from source
+1. Download the latest `app-release.apk` from the [releases](../../releases) page.
+2. Enable **Paddington** in LSPosed Manager.
+3. Make sure **System UI** is ticked in the module scope.
+4. Restart System UI (or just reboot).
+5. Open the app, drag the slider, hit **Apply & restart System UI**.
 
-You need a **JDK 17+** and the **Android SDK** (platform 37, build-tools 37)
-on Windows, macOS or Linux.
+Want to get rid of it? Disable the module in LSPosed Manager and restart System UI. No leftover hooks, no drama.
+
+## building it
+
+You need a **JDK 21** and an **Android SDK**. That's the easy part.
+
+The slightly less easy part: the One UI design library is published to GitHub Packages, and GitHub Packages refuses to hand out artifacts without a token. So before the build works you need an `app/github.properties` file (**gitignored**, and please keep it that way):
+
+```properties
+ghUsername=your_github_username
+ghAccessToken=your_token_with_read_packages_scope
+```
+
+Grab a token at <https://github.com/settings/tokens/new> — `read:packages` is enough. Takes about a minute, and you only have to do it once. (If you'd rather not, the build also picks up `GH_USERNAME` / `GH_ACCESS_TOKEN` env vars, or `ghUsername` / `ghAccessToken` in your global `~/.gradle/gradle.properties`.)
+
+Then:
 
 ```powershell
-# From the project root:
 .\app\gradlew.bat :app:assembleRelease
 ```
 
-The signed APK is written to:
+The release APK lands in `app\app\build\outputs\apk\release\app-release.apk`, signed with `paddington.keystore` (repo root, password `paddington`, regenerated by CI if it's missing).
 
-```
-app\app\build\outputs\apk\release\app-release.apk
-```
+One note on versions: a `v1.2.3` tag builds versionName `1.2.3` and versionCode `10203`; without a tag CI falls back to `0.0.<run_number>`. Push a `v*` tag and the workflow attaches the APK to a GitHub release for you.
 
-The Gradle build:
+If you hit a wall, [docs/BUILDING.md](docs/BUILDING.md) has the details and the troubleshooting.
 
-- compiles the Xposed hook against the bundled XposedBridge API
-  (`app/app/libs/api-82.jar`, `compileOnly` — not shipped in the APK),
-- signs with `paddington.keystore` (repo root, password `paddington`),
-- produces a debug APK (`.gradlew :app:assembleDebug`) and a release APK.
+## status
 
-The build uses the version catalog in
-[`app/gradle/libs.versions.toml`](app/gradle/libs.versions.toml). Release
-versioning comes from the git tag (`v1.2.3` → versionName `1.2.3`, versionCode
-`10203`) via the CI workflow; locally you can override with
-`-PversionName=1.0 -PversionCode=1`.
+Works, on a Galaxy A56 (SM-A566B) running One UI 8.5 / Android 16. The indicator garden classes are version-specific, so if it doesn't work on your phone it's almost certainly your One UI version, not the code. And if System UI ever misbehaves, disable the module — it goes right back to stock.
 
-See [docs/BUILDING.md](docs/BUILDING.md) for details and troubleshooting.
-
-## Documentation
-
-- [docs/BUILDING.md](docs/BUILDING.md) — how the Gradle project is set up and
-  built, the LSPosed bits, and troubleshooting.
-- [docs/DEBUGGING.md](docs/DEBUGGING.md) — the debugging journey: how the hook
-  target was found and why hooking the base class doesn't work.
-
-## Disclaimer
-
-This module hooks System UI internals of a specific One UI version. It is
-provided as-is with no warranty. If System UI misbehaves, disable the module in
-LSPosed Manager.
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

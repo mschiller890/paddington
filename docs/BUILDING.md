@@ -22,7 +22,8 @@ At a minimum, a module APK contains:
    `xposedscope`). See
    [`app/app/src/main/AndroidManifest.xml`](../app/app/src/main/AndroidManifest.xml).
 
-The module also ships a settings screen (`MainActivity.kt`, Compose) and a
+The module also ships a settings screen (`MainActivity.kt` +
+`res/layout/activity_main.xml`, One UI views with ViewBinding) and a
 `ContentProvider` that exposes the configured padding to System UI, which runs
 as a different UID and cannot read the module's private preferences.
 
@@ -34,7 +35,8 @@ paddington/
 ├── app/                           # the Gradle project
 │   ├── build.gradle.kts
 │   ├── settings.gradle.kts
-│   ├── gradle/libs.versions.toml  # version catalog (AGP, Compose BOM, ...)
+│   ├── github.properties          # GitHub Packages token (gitignored, required)
+│   ├── gradle/libs.versions.toml  # version catalog (AGP, One UI libraries, ...)
 │   └── app/                       # the app module
 │       ├── libs/api-82.jar        # XposedBridge API (compileOnly)
 │       ├── build.gradle.kts
@@ -43,9 +45,9 @@ paddington/
 │           ├── AndroidManifest.xml
 │           ├── java/com/mschiller890/paddington/
 │           │   ├── Hook.java              # LSPosed entry point
-│           │   ├── MainActivity.kt        # Compose settings UI
+│           │   ├── MainActivity.kt        # settings UI (One UI views + ViewBinding)
 │           │   └── SettingsProvider.java  # content provider for System UI
-│           └── res/                       # Compose theme + launcher icons
+│           └── res/                       # One UI layouts + launcher icons
 └── paddington.keystore            # signing key (gitignored, generated)
 ```
 
@@ -53,14 +55,32 @@ paddington/
 
 ### Prerequisites
 
-- **JDK 17+** (`java`, `javac`). AGP 9 requires JDK 17 minimum.
+- **JDK 21** (`java`, `javac`). The Gradle project is compiled for Java 21.
 - **Android SDK** with:
-  - Platform **Android 37** (`platforms;android-37`)
-  - Build-tools **37.0.0**
+  - Platform **Android 36.1** (`platforms;android-36.1`) — the build uses
+    compileSdk 36 with minor API level 1. AGP downloads any missing component
+    automatically (`android.builder.sdkDownload=true`), so a bare SDK is fine.
   - Platform-tools (`adb`)
 
 Point the SDK out either via `local.properties` (`sdk.dir=...`) or the
 `ANDROID_HOME` environment variable.
+
+### GitHub Packages token (required)
+
+The One UI design library and its `sesl*` dependencies come from GitHub
+Packages, which needs a token even for public packages. Before the build can
+resolve dependencies, create `app/github.properties` (gitignored):
+
+```properties
+ghUsername=your_github_username
+ghAccessToken=your_token_with_read_packages_scope
+```
+
+A token with the `read:packages` scope (generated at
+<https://github.com/settings/tokens/new>) is enough. The build also accepts
+`GH_USERNAME` / `GH_ACCESS_TOKEN` environment variables, or `ghUsername` /
+`ghAccessToken` in your global `~/.gradle/gradle.properties`. See
+`app/settings.gradle.kts`.
 
 ### Commands
 
@@ -104,7 +124,9 @@ In `app/app/build.gradle.kts`:
 [`.github/workflows/build.yml`](../.github/workflows/build.yml):
 
 - runs on **Ubuntu**, sets up JDK 21 + the Android SDK
-  (`setup-android`, then `sdkmanager "platforms;android-37" "build-tools;37.0.0"`),
+  (`setup-android`; AGP downloads any missing SDK components during the build),
+- passes `GH_USERNAME` / `GH_ACCESS_TOKEN` (from the built-in `GITHUB_TOKEN`)
+  to the build so the One UI libraries can be resolved from GitHub Packages,
 - restores `paddington.keystore` from the `KEYSTORE_B64` secret (or generates a
   throwaway one),
 - runs `:app:assembleRelease`, uploads the APK as an artifact, and on `v*`
@@ -167,9 +189,11 @@ dead so no module loads at all. Relaunch it and restart zygote again:
 
 ## Notes
 
-- **Upgrading AGP / Compose:** bump versions in `app/gradle/libs.versions.toml`.
-  Note the template pins `androidx.core`/`lifecycle` versions that require
-  AGP 9.1+ and compileSdk 37 — keep those three in step.
+- **Upgrading AGP / One UI libraries:** bump versions in
+  `app/gradle/libs.versions.toml`. The One UI (`oneui-design`, `oneui-icons`)
+  and `sesl*` artifacts are pinned to specific versions from GitHub Packages;
+  if you bump them, keep AGP and compileSdk in step with what those artifacts
+  require.
 - **Publishing:** push a `v*` tag; CI builds, signs (if `KEYSTORE_B64` is set)
   and attaches the APK to a GitHub Release. Users install it as a normal APK
   and enable it in LSPosed Manager.
