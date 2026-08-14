@@ -29,9 +29,17 @@ public class SettingsProvider extends ContentProvider {
     @Override
     public Cursor query(Uri uri, String[] projection, String selection,
                         String[] selectionArgs, String sortOrder) {
-        int paddingDp = getContext().getSharedPreferences(
-                        Hook.Settings.PREFS_NAME, Context.MODE_PRIVATE)
-                .getInt(Hook.Settings.KEY_PADDING_DP, Hook.Settings.DEFAULT_PADDING_DP);
+        android.content.SharedPreferences prefs = getContext().getSharedPreferences(
+                Hook.Settings.PREFS_NAME, Context.MODE_PRIVATE);
+        String key = uri.getLastPathSegment();
+        if (Hook.Settings.KEY_ENABLED.equals(key)) {
+            boolean enabled = prefs.getBoolean(Hook.Settings.KEY_ENABLED, true);
+            MatrixCursor cursor = new MatrixCursor(new String[]{Hook.Settings.KEY_ENABLED});
+            cursor.addRow(new Object[]{enabled ? 1 : 0});
+            return cursor;
+        }
+        int paddingDp = prefs.getInt(
+                Hook.Settings.KEY_PADDING_DP, Hook.Settings.DEFAULT_PADDING_DP);
         MatrixCursor cursor = new MatrixCursor(new String[]{Hook.Settings.KEY_PADDING_DP});
         cursor.addRow(new Object[]{paddingDp});
         return cursor;

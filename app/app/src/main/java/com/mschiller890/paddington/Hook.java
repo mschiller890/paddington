@@ -39,6 +39,7 @@ public class Hook implements IXposedHookLoadPackage {
 
         public static final String PREFS_NAME = "paddington_prefs";
         public static final String KEY_PADDING_DP = "padding_dp";
+        public static final String KEY_ENABLED = "enabled";
 
         /** Fallback used when the settings cannot be read. */
         public static final int DEFAULT_PADDING_DP = 16;
@@ -47,8 +48,23 @@ public class Hook implements IXposedHookLoadPackage {
 
         private static boolean cached = false;
         private static int cachedPaddingDp = DEFAULT_PADDING_DP;
+        private static boolean cachedEnabled = false;
+        private static boolean cachedEnabledValue = true;
 
         private Settings() {
+        }
+
+        /**
+         * Whether the extra padding is currently enabled. When disabled, the
+         * module applies no padding at all (stock status bar).
+         */
+        public static boolean isEnabled() {
+            if (cachedEnabled) {
+                return cachedEnabledValue;
+            }
+            cachedEnabled = true;
+            cachedEnabledValue = queryEnabled();
+            return cachedEnabledValue;
         }
 
         /**
@@ -57,12 +73,39 @@ public class Hook implements IXposedHookLoadPackage {
          * System UI restart (which is what the settings screen tells the user).
          */
         public static int getPaddingDp() {
+            if (!isEnabled()) {
+                return 0;
+            }
             if (cached) {
                 return cachedPaddingDp;
             }
             cached = true;
             cachedPaddingDp = queryPaddingDp();
             return cachedPaddingDp;
+        }
+
+        private static boolean queryEnabled() {
+            try {
+                Context context = getContext();
+                if (context == null) {
+                    return true;
+                }
+                Uri uri = Uri.parse("content://" + SettingsProvider.AUTHORITY
+                        + "/" + KEY_ENABLED);
+                Cursor cursor = context.getContentResolver().query(uri, null, null, null, null);
+                if (cursor != null) {
+                    try {
+                        if (cursor.moveToFirst()) {
+                            return cursor.getInt(0) != 0;
+                        }
+                    } finally {
+                        cursor.close();
+                    }
+                }
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + ": failed to read enabled setting: " + t);
+            }
+            return true;
         }
 
         private static int queryPaddingDp() {

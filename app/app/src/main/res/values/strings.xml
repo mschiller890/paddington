@@ -1,3 +1,21 @@
 <resources>
     <string name="app_name">Paddington</string>
+    <string name="subtitle">Status bar side padding</string>
+    <string name="dp_on_each_side">dp on each side</string>
+    <string name="enable_padding">Status bar padding</string>
+    <string name="switch_on">On</string>
+    <string name="switch_off">Off</string>
+    <string name="capturing_status_bar">Capturing status bar…</string>
+    <string name="apply_restart">Apply &amp; restart System UI</string>
+    <string name="save_only">Save only</string>
+    <string name="root_warning_title">Root not detected</string>
+    <string name="root_warning_message">Paddington needs root access to restart System UI and apply changes. No root was detected on this device, so the app can\'t work.</string>
+    <string name="quit">Quit</string>
+    <string name="saved_restarting">Saved %1$d dp, restarting System UI...</string>
+    <string name="saved_only_toast">Saved %1$d dp. Restart System UI to apply.</string>
+    <string name="system_ui_restarted">System UI restarted!</string>
+    <string name="could_not_restart">Could not restart System UI (no root?); restart manually.</string>
+    <string name="stock_line">Stock: %1$s dp</string>
+    <string name="now_line">Now: %1$s dp</string>
+    <string name="after_line">After applying: %1$s dp</string>
 </resources>

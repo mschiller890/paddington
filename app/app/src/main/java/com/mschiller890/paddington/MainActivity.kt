@@ -1,419 +1,336 @@
 package com.mschiller890.paddington
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.util.Log
-import android.view.ViewTreeObserver
-import android.view.WindowManager
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import android.view.View
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SeslSeekBar
+import androidx.appcompat.widget.SeslSwitchBar
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.mschiller890.paddington.ui.theme.PaddingtonTheme
-import kotlin.math.roundToInt
+import com.mschiller890.paddington.databinding.ActivityMainBinding
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 private const val MIN_PADDING_DP = 0
 private const val MAX_PADDING_DP = 64
 private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
-private val CONTENT_HORIZONTAL_PADDING = 27.7.dp
+private const val VIBRATE_MIN_AMPLITUDE = 70
+private const val VIBRATE_MAX_AMPLITUDE = 255
+private const val VIBRATE_MIN_DURATION_MS = 12
+private const val VIBRATE_MAX_DURATION_MS = 45
+private const val VIBRATE_INTERVAL_MS = 55
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+    private val scope = CoroutineScope(Dispatchers.IO)
+
+    private val prefs by lazy {
+        getSharedPreferences(Hook.Settings.PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    private var paddingValue: Float = 0f
+    private var strip: Bitmap? = null
+    private var currentPreview: Bitmap? = null
+    private var stockInset = 0
+    private var cutoutL = 0
+    private var cutoutR = 0
+    private var stripHeight = 0
+    private var capturing = false
+    private var lastTick = Int.MIN_VALUE
+    private var lastVibrateAt = 0L
+    private var enabled = true
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        setContent {
-            PaddingtonTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    PaddingSettingsScreen()
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        binding.toolbarLayout.apply {
+            setTitle(getString(R.string.app_name))
+            setExpanded(false, true)
+        }
+
+        val density = resources.displayMetrics.density
+        val cutout = cutoutLeftRight(this)
+        cutoutL = cutout.first
+        cutoutR = cutout.second
+        stockInset = readStockInsetPx(this)
+        stripHeight = statusBarHeightPx(this)
+
+        paddingValue = prefs
+            .getInt(Hook.Settings.KEY_PADDING_DP, Hook.Settings.DEFAULT_PADDING_DP)
+            .toFloat()
+
+        binding.dpValue.text = paddingValue.toInt().toString()
+        binding.paddingSlider.max = MAX_PADDING_DP
+        binding.paddingSlider.min = MIN_PADDING_DP
+        binding.paddingSlider.progress = paddingValue.toInt()
+
+        enabled = prefs.getBoolean(Hook.Settings.KEY_ENABLED, true)
+        binding.enableSwitch.setSwitchBarText(R.string.switch_on, R.string.switch_off)
+        binding.enableSwitch.setChecked(enabled)
+        binding.paddingSlider.isEnabled = enabled
+        binding.enableSwitch.addOnSwitchChangeListener(
+            object : SeslSwitchBar.OnSwitchChangeListener {
+                override fun onSwitchChanged(switchView: SwitchCompat, isChecked: Boolean) {
+                    onEnabledChanged(isChecked)
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun PaddingSettingsScreen(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val prefs = remember {
-        context.getSharedPreferences(Hook.Settings.PREFS_NAME, Context.MODE_PRIVATE)
-    }
-    var paddingValue by remember {
-        mutableStateOf(
-            prefs.getInt(Hook.Settings.KEY_PADDING_DP, Hook.Settings.DEFAULT_PADDING_DP).toFloat()
         )
+
+        binding.paddingSlider.setOnSeekBarChangeListener(
+            object : SeslSeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeslSeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser && progress != lastTick) {
+                        lastTick = progress
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastVibrateAt >= VIBRATE_INTERVAL_MS) {
+                            lastVibrateAt = now
+                            vibrateTick(progress)
+                        }
+                    }
+                    paddingValue = progress.toFloat()
+                    binding.dpValue.text = progress.toString()
+                    updatePreview()
+                    updateMeasurements(density)
+                }
+
+                override fun onStartTrackingTouch(seekBar: SeslSeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeslSeekBar?) = Unit
+            }
+        )
+
+        binding.applyButton.setOnClickListener {
+            val dp = save(paddingValue)
+            toast(getString(R.string.saved_restarting, dp))
+            restartSystemUi()
+        }
+
+        binding.saveButton.setOnClickListener {
+            val dp = save(paddingValue)
+            toast(getString(R.string.saved_only_toast, dp))
+        }
+
+        WindowCompat.getInsetsController(window, window.decorView).systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+
+        checkRoot()
     }
-    val scope = rememberCoroutineScope()
-    var showRootWarning by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        if (!checkRootAvailable()) showRootWarning = true
+    override fun onResume() {
+        super.onResume()
+        refresh()
     }
 
-    val density = LocalDensity.current.density
-    val cutout = remember { cutoutLeftRight(context) }
-    val stockInset = remember { readStockInsetPx(context) }
-    val stripHeight = remember { statusBarHeightPx(context) }
-    val fallback = remember {
-        BitmapFactory.decodeResource(context.resources, R.drawable.statusbar_native)
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) syncStatusBar()
     }
 
-    var strip by remember { mutableStateOf<Bitmap?>(null) }
-    val lifecycleOwner = LocalLifecycleOwner.current
+    override fun onDestroy() {
+        if (strip != null) {
+            showStatusBar()
+        }
+        super.onDestroy()
+    }
 
-    fun refresh() {
+    private fun refresh() {
+        runOnUiThread {
+            capturing = true
+            binding.captureOverlay.visibility = View.VISIBLE
+            showStatusBar()
+        }
         scope.launch {
-            strip = null
-            strip = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                captureStatusBarStrip(stripHeight, cutout.first, cutout.second) ?: fallback
+            val captured = withContext(Dispatchers.IO) {
+                captureStatusBarStrip(stripHeight, cutoutL, cutoutR)
+                    ?: BitmapFactory.decodeResource(resources, R.drawable.statusbar_native)
+            }
+            strip = captured
+            runOnUiThread {
+                capturing = false
+                binding.captureOverlay.visibility = View.GONE
+                updatePreview()
+                updateMeasurements(resources.displayMetrics.density)
+                syncStatusBar()
             }
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refresh()
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            observer.onStateChanged(lifecycleOwner, Lifecycle.Event.ON_RESUME)
-        }
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    val preview = remember(strip, paddingValue, stockInset, cutout) {
-        val s = strip ?: return@remember null
-        buildPreviewBitmap(
-            s, density, actualLeftInset(s, cutout.second),
-            paddingValue, stockInset, cutout.first, cutout.second
+    private fun updatePreview() {
+        val s = strip ?: return
+        val effective = if (enabled) paddingValue else 0f
+        val preview = buildPreviewBitmap(
+            s,
+            resources.displayMetrics.density,
+            actualLeftInset(s, cutoutR),
+            effective,
+            stockInset,
+            cutoutL,
+            cutoutR
         )
+        currentPreview?.takeIf { it !== preview }?.recycle()
+        currentPreview = preview
+        binding.previewStrip.apply {
+            setImageBitmap(preview)
+            visibility = View.VISIBLE
+        }
     }
 
-    val activity = context as? Activity
-    DisposableEffect(activity, preview != null) {
-        val window = activity?.window
-        if (window != null) {
-            val controller =
-                WindowCompat.getInsetsController(window, window.decorView)
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            fun sync() {
-                if (preview != null) {
-                    controller.hide(WindowInsetsCompat.Type.statusBars())
-                } else {
-                    controller.show(WindowInsetsCompat.Type.statusBars())
-                }
-            }
-            sync()
-            val focusObserver = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
-                if (hasFocus) sync()
-            }
-            window.decorView.viewTreeObserver.addOnWindowFocusChangeListener(focusObserver)
-            onDispose {
-                window.decorView.viewTreeObserver.removeOnWindowFocusChangeListener(focusObserver)
-                controller.show(WindowInsetsCompat.Type.statusBars())
-            }
+    private fun updateMeasurements(density: Float) {
+        val s = strip ?: return
+        val stockDp = formatDp(stockInset, density)
+        val nowDp = formatDp(actualLeftInset(s, cutoutR), density)
+        val effective = if (enabled) paddingValue else 0f
+        val newDp = formatDp(stockInset + (effective * density).roundToInt(), density)
+        binding.stockValue.text = getString(R.string.stock_line, stockDp)
+        binding.nowValue.text = getString(R.string.now_line, nowDp)
+        binding.afterValue.text = getString(R.string.after_line, newDp)
+        binding.stockValue.visibility = View.VISIBLE
+        binding.nowValue.visibility = View.VISIBLE
+        binding.afterValue.visibility = View.VISIBLE
+        binding.statusCard.visibility = View.VISIBLE
+    }
+
+    private fun syncStatusBar() {
+        if (!capturing && strip != null) {
+            hideStatusBar()
         } else {
-            onDispose {}
+            showStatusBar()
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        val s = strip
-        val p = preview
-        if (s != null && p != null) {
-            Image(
-                bitmap = p.asImageBitmap(),
-                contentDescription = null,
-                contentScale = ContentScale.FillBounds,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(s.width.toFloat() / s.height.toFloat())
-            )
+    private fun hideStatusBar() {
+        WindowCompat.getInsetsController(window, window.decorView)
+            .hide(WindowInsetsCompat.Type.statusBars())
+    }
+
+    private fun showStatusBar() {
+        WindowCompat.getInsetsController(window, window.decorView)
+            .show(WindowInsetsCompat.Type.statusBars())
+    }
+
+    private fun checkRoot() {
+        scope.launch {
+            val root = checkRootAvailable()
+            if (!root) {
+                withContext(Dispatchers.Main) { showRootWarning() }
+            }
         }
+    }
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = CONTENT_HORIZONTAL_PADDING)
-                .statusBarsPadding()
-        ) {
-            Text(
-                text = "Paddington",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(top = 28.dp)
-            )
-            Text(
-                text = "Status bar side padding",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp, bottom = 32.dp)
-            )
+    private fun showRootWarning() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.root_warning_title)
+            .setMessage(R.string.root_warning_message)
+            .setCancelable(false)
+            .setPositiveButton(R.string.quit) { _, _ -> finish() }
+            .show()
+    }
 
-            Card(
-                shape = RoundedCornerShape(28.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(24.dp)) {
-                    Text(
-                        text = "${paddingValue.toInt()}",
-                        style = MaterialTheme.typography.displayMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "dp on each side",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 16.dp)
-                    )
+    private fun onEnabledChanged(checked: Boolean) {
+        enabled = checked
+        prefs.edit().putBoolean(Hook.Settings.KEY_ENABLED, checked).apply()
+        binding.paddingSlider.isEnabled = checked
+        if (checked) {
+            save(paddingValue)
+        }
+        updatePreview()
+        updateMeasurements(resources.displayMetrics.density)
+        restartSystemUi()
+    }
 
-                    Slider(
-                        value = paddingValue,
-                        onValueChange = { paddingValue = it },
-                        valueRange = MIN_PADDING_DP.toFloat()..MAX_PADDING_DP.toFloat(),
-                        steps = MAX_PADDING_DP - MIN_PADDING_DP - 1,
-                        colors = SliderDefaults.colors(
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
-                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            thumbColor = MaterialTheme.colorScheme.primary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                    )
+    /** Clamps, saves to prefs, and returns the stored value. */
+    private fun save(value: Float): Int {
+        val dp = value.toInt().coerceIn(MIN_PADDING_DP, MAX_PADDING_DP)
+        prefs.edit()
+            .putInt(Hook.Settings.KEY_PADDING_DP, dp)
+            .putBoolean(Hook.Settings.KEY_ENABLED, true)
+            .apply()
+        return dp
+    }
 
-                    //if (s != null) {
-                    //    Spacer(modifier = Modifier.height(16.dp))
-                    //    Row(
-                    //        modifier = Modifier.fillMaxWidth(),
-                    //        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    //        verticalAlignment = Alignment.CenterVertically
-                    //    ) {
-                    //        val stockDp = formatDp(stockInset, density)
-                    //        val nowDp = formatDp(actualLeftInset(s, cutout.second), density)
-                    //        val newDp =
-                    //            formatDp(stockInset + (paddingValue * density).roundToInt(), density)
-                    //        LegendChip(
-                    //            MaterialTheme.colorScheme.primary,
-                    //            "+${paddingValue.roundToInt()}dp → $newDp dp total"
-                    //        )
-                    //        LegendChip(MaterialTheme.colorScheme.outline, "stock $stockDp dp")
-                    //        LegendChip(MaterialTheme.colorScheme.tertiary, "now $nowDp dp")
-                    //    }
-                    //}
+    private fun toast(message: String) {
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private fun vibrateTick(progress: Int) {
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager)
+                    .defaultVibrator
+            } else {
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            val t = progress.toFloat() / MAX_PADDING_DP
+            val duration = (VIBRATE_MIN_DURATION_MS + (VIBRATE_MAX_DURATION_MS - VIBRATE_MIN_DURATION_MS) * t)
+                .roundToInt()
+                .toLong()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val amplitude = (VIBRATE_MIN_AMPLITUDE +
+                    (VIBRATE_MAX_AMPLITUDE - VIBRATE_MIN_AMPLITUDE) * t)
+                    .roundToInt()
+                    .coerceIn(1, 255)
+                try {
+                    vibrator.vibrate(VibrationEffect.createOneShot(duration, amplitude))
+                    Log.i("Paddington", "vibrate $progress -> ${duration}ms/$amplitude amp")
+                } catch (e: IllegalArgumentException) {
+                    Log.i("Paddington", "vibrate amplitude unsupported, using default")
+                    vibrator.vibrate(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE))
                 }
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(duration)
             }
-        }
-
-        Column(
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = CONTENT_HORIZONTAL_PADDING)
-                .padding(bottom = 24.dp, top = 16.dp)
-                .navigationBarsPadding()
-        ) {
-            if (s == null) {
-    LoadingBar()
-    Spacer(modifier = Modifier.height(8.dp))
-} else {
-    val stockDp = formatDp(stockInset, density)
-    val nowDp = formatDp(actualLeftInset(s, cutout.second), density)
-    val newDp = formatDp(
-        stockInset + (paddingValue * density).roundToInt(),
-        density
-    )
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        ),
-        shape = RoundedCornerShape(20.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = "Stock: $stockDp dp",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Text(
-                text = "Now: $nowDp dp",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Text(
-                text = "After applying: $newDp dp",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
-
-            Button(
-                onClick = {
-                    val dp = save(context, paddingValue, prefs)
-                    toast(context, "Saved $dp dp, restarting System UI...")
-                    restartSystemUi(context, scope)
-                },
-                shape = CircleShape,
-                contentPadding = PaddingValues(vertical = 16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Apply & restart System UI", style = MaterialTheme.typography.titleMedium)
-            }
-
-            TextButton(
-                onClick = {
-                    val dp = save(context, paddingValue, prefs)
-                    toast(context, "Saved $dp dp. Restart System UI to apply.")
-                },
-                contentPadding = PaddingValues(vertical = 12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Save only", style = MaterialTheme.typography.titleMedium)
-            }
+        } catch (t: Throwable) {
+            Log.i("Paddington", "vibrate tick failed: $t")
         }
     }
 
-    if (showRootWarning) {
-        AlertDialog(
-            onDismissRequest = { /* not dismissible, must quit */ },
-            shape = RoundedCornerShape(28.dp),
-            title = { Text("Root not detected") },
-            text = {
-                Text(
-                    "Paddington needs root access to restart System UI and apply " +
-                        "changes. No root was detected on this device, so the app can't work."
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { (context as? Activity)?.finish() }) {
-                    Text("Quit")
-                }
+    /**
+     * Restarts the System UI process so the module re-reads the settings.
+     * Tries to kill it as root first (LSPosed modules are expected to run on
+     * a rooted device), and falls back to `am force-stop`.
+     */
+    private fun restartSystemUi() {
+        scope.launch {
+            val ok = killAsRoot() || forceStop()
+            val message = if (ok) {
+                getString(R.string.system_ui_restarted)
+            } else {
+                getString(R.string.could_not_restart)
             }
-        )
-    }
-}
-
-@Composable
-private fun LoadingBar() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            Spacer(modifier = Modifier.width(10.dp))
-            Text("Capturing status bar…", style = MaterialTheme.typography.bodyMedium)
+            withContext(Dispatchers.Main) { toast(message) }
         }
     }
-}
 
-@Composable
-private fun LegendChip(color: Color, text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(color)
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(text = text, style = MaterialTheme.typography.labelMedium)
-    }
+    /** Checks whether root access is available on this device. */
+    private suspend fun checkRootAvailable(): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                val process = ProcessBuilder("su", "-c", "id").start()
+                process.waitFor() == 0
+            } catch (t: Throwable) {
+                false
+            }
+        }
 }
 
 private fun formatDp(px: Int, density: Float): String = "%.1f".format(px / density)
@@ -426,7 +343,7 @@ private fun readStockInsetPx(context: Context): Int {
 }
 
 private fun cutoutLeftRight(context: Context): Pair<Int, Int> {
-    val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    val wm = context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager
     val cutout = wm?.defaultDisplay?.cutout
     if (cutout != null) {
         val rect = cutout.getBoundingRectTop()
@@ -440,7 +357,7 @@ private fun cutoutLeftRight(context: Context): Pair<Int, Int> {
 }
 
 private fun statusBarHeightPx(context: Context): Int {
-    val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    val wm = context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager
     val cutout = wm?.defaultDisplay?.cutout
     if (cutout != null && cutout.safeInsetTop > 0) {
         Log.i("Paddington", "preview strip height=${cutout.safeInsetTop}")
@@ -590,51 +507,6 @@ private fun buildPreviewBitmap(
     }
 
     return out
-}
-
-/** Clamps, saves to prefs, and returns the stored value. */
-private fun save(
-    context: Context,
-    value: Float,
-    prefs: android.content.SharedPreferences
-): Int {
-    val dp = value.toInt().coerceIn(MIN_PADDING_DP, MAX_PADDING_DP)
-    prefs.edit().putInt(Hook.Settings.KEY_PADDING_DP, dp).apply()
-    return dp
-}
-
-private fun toast(context: Context, message: String) {
-    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
-}
-
-/** Checks whether root access is available on this device. */
-private suspend fun checkRootAvailable(): Boolean =
-    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        try {
-            val process = ProcessBuilder("su", "-c", "id").start()
-            process.waitFor() == 0
-        } catch (t: Throwable) {
-            false
-        }
-    }
-
-/**
- * Restarts the System UI process so the module re-reads the settings.
- * Tries to kill it as root first (LSPosed modules are expected to run on
- * a rooted device), and falls back to `am force-stop`.
- */
-private fun restartSystemUi(context: Context, scope: CoroutineScope) {
-    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-        val ok = killAsRoot() || forceStop()
-        val message = if (ok) {
-            "System UI restarted!"
-        } else {
-            "Could not restart System UI (no root?); restart manually."
-        }
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-            toast(context, message)
-        }
-    }
 }
 
 private fun killAsRoot(): Boolean = try {

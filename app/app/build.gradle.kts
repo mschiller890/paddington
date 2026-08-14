@@ -1,12 +1,13 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.compose)
 }
 
 android {
     namespace = "com.mschiller890.paddington"
     compileSdk {
-        version = release(37)
+        version = release(36) {
+            minorApiLevel = 1
+        }
     }
 
     defaultConfig {
@@ -35,24 +36,39 @@ android {
             signingConfig = signingConfigs.getByName("paddington")
         }
     }
+
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
+
     buildFeatures {
-        compose = true
+        viewBinding = true
+    }
+
+    // The sesl* libraries re-package AOSP androidx modules, so exclude the
+    // originals that some transitive dependencies still request.
+    configurations.all {
+        exclude(group = "androidx.core", module = "core")
+        exclude(group = "androidx.core", module = "core-ktx")
+        exclude(group = "androidx.customview", module = "customview")
+        exclude(group = "androidx.coordinatorlayout", module = "coordinatorlayout")
+        exclude(group = "androidx.drawerlayout", module = "drawerlayout")
+        exclude(group = "androidx.viewpager2", module = "viewpager2")
+        exclude(group = "androidx.viewpager", module = "viewpager")
+        exclude(group = "androidx.appcompat", module = "appcompat")
+        exclude(group = "androidx.fragment", module = "fragment")
+        exclude(group = "androidx.preference", module = "preference")
+        exclude(group = "androidx.recyclerview", module = "recyclerview")
+        exclude(group = "androidx.slidingpanelayout", module = "slidingpanelayout")
+        exclude(group = "androidx.swiperefreshlayout", module = "swiperefreshlayout")
+        // Exclude official material components lib
+        exclude(group = "com.google.android.material", module = "material")
     }
 }
 
 dependencies {
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.androidx.activity.compose)
-    implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
-    implementation(libs.androidx.compose.material3)
+    implementation(libs.oneui.design)
+    implementation(libs.oneui.icons)
     compileOnly(files("libs/api-82.jar"))
-    debugImplementation(libs.androidx.compose.ui.tooling)
 }

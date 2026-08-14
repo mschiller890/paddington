@@ -11,11 +11,13 @@ local.properties
 .externalNativeBuild/
 
 # --- Build output / signing ---
-app/app/build/
 *.apk
 
 # Generated signing key (keep private!)
 paddington.keystore
+
+# --- Credentials / local secrets ---
+github.properties
 
 # Local debugging artifacts
 *.db
